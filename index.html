@@ -1597,8 +1597,70 @@ const pmAge = dob => { const s = String(dob || '').trim(); let y, m, d; let x = 
 const pmField = (label, val, big) => e('div', null, e('p', { className: 'text-[11px] uppercase tracking-wide text-gray-400 font-semibold' }, label), e('p', { className: big ? 'text-lg font-extrabold text-gray-900 tracking-wide' : 'text-sm font-semibold text-gray-800' }, val || '—'));
 const pmDoc = (type, other, no) => type ? { t: type === 'Others' ? (other || 'Others') : type, n: no || '' } : null;
 
+// ── Customer photo: stored OUTSIDE csc-app-data (csc-customer-photos/<customerId>) as a small JPEG, so the main data never gets heavy ──
+function cpShrink(file, max) {
+  return new Promise((ok, no) => {
+    const img = new Image(), u = URL.createObjectURL(file);
+    img.onload = () => {
+      const k = Math.min(1, (max || 480) / Math.max(img.width, img.height)), cv = document.createElement('canvas');
+      cv.width = Math.max(1, Math.round(img.width * k)); cv.height = Math.max(1, Math.round(img.height * k));
+      cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height); URL.revokeObjectURL(u); ok(cv.toDataURL('image/jpeg', 0.8));
+    };
+    img.onerror = () => { URL.revokeObjectURL(u); no(new Error('This photo could not be opened. Please choose a JPG or PNG picture.')); };
+    img.src = u;
+  });
+}
+function cpRotate(src) {   // turn the picture 90° clockwise (for photos that come in sideways)
+  return new Promise((ok, no) => { const i = new Image(); i.onload = () => { const cv = document.createElement('canvas'); cv.width = i.height; cv.height = i.width; const c = cv.getContext('2d'); c.translate(cv.width / 2, cv.height / 2); c.rotate(Math.PI / 2); c.drawImage(i, -i.width / 2, -i.height / 2); ok(cv.toDataURL('image/jpeg', 0.85)); }; i.onerror = () => no(new Error('Could not rotate the photo.')); i.src = src; });
+}
+// Photo adjuster: drag to move, slider / mouse wheel to zoom, rotate, then Save. What is inside the circle is what the profile shows.
+function CustomerPhotoEditor({ src, busy, onSave, onCancel, onRotate }) {
+  const V = 280;
+  const [img, setImg] = useState(null), [zoom, setZoom] = useState(1), [off, setOff] = useState({ x: 0, y: 0 }), drag = React.useRef(null);
+  useEffect(() => { const i = new Image(); i.onload = () => { setImg(i); setZoom(1); setOff({ x: 0, y: 0 }); }; i.src = src; }, [src]);
+  const base = img ? V / Math.min(img.width, img.height) : 1;
+  const dw = img ? img.width * base * zoom : V, dh = img ? img.height * base * zoom : V;
+  const clamp = (o, z) => { if (!img) return o; const w = img.width * base * z, h = img.height * base * z, mx = Math.max(0, (w - V) / 2), my = Math.max(0, (h - V) / 2); return { x: Math.min(mx, Math.max(-mx, o.x)), y: Math.min(my, Math.max(-my, o.y)) }; };
+  const setZ = z => { z = Math.min(4, Math.max(1, z)); setZoom(z); setOff(o => clamp(o, z)); };
+  const save = () => {
+    if (!img) return; const OUT = 400, k = OUT / V, cv = document.createElement('canvas'); cv.width = cv.height = OUT;
+    const c = cv.getContext('2d'); c.fillStyle = '#fff'; c.fillRect(0, 0, OUT, OUT);
+    c.drawImage(img, (V / 2 + off.x - dw / 2) * k, (V / 2 + off.y - dh / 2) * k, dw * k, dh * k); onSave(cv.toDataURL('image/jpeg', 0.85));
+  };
+  return e('div', { className: 'fixed inset-0 flex items-center justify-center p-3', style: { zIndex: 90, background: 'rgba(7,26,58,.7)' }, onClick: ev => ev.stopPropagation() },
+    e('div', { className: 'bg-white rounded-2xl shadow-2xl p-5 w-full', style: { maxWidth: 360 }, onClick: ev => ev.stopPropagation() },
+      e('h3', { className: 'font-semibold text-gray-800 mb-1' }, 'Adjust Photo'),
+      e('p', { className: 'text-xs text-gray-500 mb-3' }, 'Drag the photo to move it, use the slider to zoom. The circle is what will show on the profile.'),
+      e('div', { className: 'mx-auto relative overflow-hidden bg-gray-200 rounded-lg select-none', style: { width: V, height: V, touchAction: 'none', cursor: 'grab' },
+        onPointerDown: ev => { ev.currentTarget.setPointerCapture(ev.pointerId); drag.current = { x: ev.clientX, y: ev.clientY, o: off }; },
+        onPointerMove: ev => { const d = drag.current; if (d) setOff(clamp({ x: d.o.x + ev.clientX - d.x, y: d.o.y + ev.clientY - d.y }, zoom)); },
+        onPointerUp: () => { drag.current = null; }, onPointerCancel: () => { drag.current = null; }, onWheel: ev => setZ(zoom - ev.deltaY * 0.002) },
+        img && e('img', { src, alt: '', draggable: false, style: { position: 'absolute', left: V / 2 + off.x - dw / 2, top: V / 2 + off.y - dh / 2, width: dw, height: dh, maxWidth: 'none', pointerEvents: 'none', userSelect: 'none' } }),
+        e('div', { className: 'absolute inset-0 rounded-full pointer-events-none', style: { boxShadow: '0 0 0 400px rgba(0,0,0,.55)', border: '2px solid #fff' } })),
+      e('div', { className: 'flex items-center gap-2 mt-4' }, e('span', { className: 'text-xs text-gray-500' }, '−'), e('input', { type: 'range', min: 1, max: 4, step: 0.01, value: zoom, onChange: ev => setZ(Number(ev.target.value)), className: 'flex-1' }), e('span', { className: 'text-xs text-gray-500' }, '+'),
+        e('button', { type: 'button', onClick: onRotate, title: 'Rotate 90°', className: 'ml-1 px-2.5 py-1 rounded-lg border text-sm hover:bg-gray-50' }, '↻')),
+      e('div', { className: 'flex justify-end gap-2 mt-5' },
+        e('button', { onClick: onCancel, className: 'px-4 py-2 rounded-lg border text-sm' }, 'Cancel'),
+        e('button', { onClick: save, disabled: busy || !img, className: 'px-5 py-2 rounded-lg text-white text-sm font-semibold disabled:opacity-60', style: { background: '#6d28d9' } }, busy ? 'Saving…' : 'Save Photo'))));
+}
 function CustomerProfileModal({ customer, tasks, onClose, setPrintingReceipt, onAddService, onEdit, appData, persist, showMessage, currentUser }) {
   const mine = tasksOfCustomer(customer, tasks);
+  const [photo, setPhoto] = useState(''), [photoBusy, setPhotoBusy] = useState(false), [viewPhoto, setViewPhoto] = useState(false);
+  useEffect(() => { let live = true; setPhoto(''); db.ref('csc-customer-photos/' + customer.id).once('value').then(sn => { if (live) setPhoto(sn.val() || ''); }).catch(() => {}); return () => { live = false; }; }, [customer.id]);
+  const [editSrc, setEditSrc] = useState(null);
+  const pickPhoto = async (file, ev) => {   // choose a picture → opens the adjuster (nothing is saved until "Save Photo")
+    if (ev) ev.target.value = ''; if (!file) return;
+    try { setEditSrc(await cpShrink(file, 900)); } catch (err) { showMessage(err.message || 'Could not open the photo.', 'error'); }
+  };
+  const adjustPhoto = async () => { let src = ''; try { src = (await db.ref('csc-customer-photo-src/' + customer.id).once('value')).val() || ''; } catch (err) {} setEditSrc(src || photo); };
+  const rotatePhoto = async () => { try { setEditSrc(await cpRotate(editSrc)); } catch (err) { showMessage(err.message, 'error'); } };
+  const savePhoto = async cropped => {
+    setPhotoBusy(true);
+    try { await db.ref('csc-customer-photos/' + customer.id).set(cropped); await db.ref('csc-customer-photo-src/' + customer.id).set(editSrc); setPhoto(cropped); setEditSrc(null); showMessage('Customer photo saved.'); }
+    catch (err) { showMessage(err.message || 'Could not save the photo.', 'error'); }
+    setPhotoBusy(false);
+  };
+  const removePhoto = async () => { if (!window.confirm('Remove this customer\'s photo?')) return; try { await db.ref('csc-customer-photos/' + customer.id).remove(); await db.ref('csc-customer-photo-src/' + customer.id).remove(); setPhoto(''); showMessage('Photo removed.'); } catch (err) { showMessage('Could not remove the photo.', 'error'); } };
   // ── Clear pending dues right from the profile ──
   const [payMode, setPayMode] = useState('Cash');
   const [payUtr, setPayUtr] = useState('');
@@ -1659,7 +1721,11 @@ function CustomerProfileModal({ customer, tasks, onClose, setPrintingReceipt, on
       e('div', { className: 'px-5 py-4 border-b text-white rounded-t-2xl', style: { background: 'linear-gradient(135deg,#312e81 0%,#6d28d9 100%)' } },
         e('div', { className: 'flex items-start justify-between gap-3' },
           e('div', { className: 'flex items-center gap-4 min-w-0' },
-            e('div', { className: 'h-16 w-16 shrink-0 rounded-full bg-white text-indigo-700 flex items-center justify-center font-extrabold text-3xl shadow-lg' }, (customer.name || '?').charAt(0).toUpperCase()),
+            e('div', { className: 'relative shrink-0' },
+              e('div', { onClick: () => photo && setViewPhoto(true), title: photo ? 'Click to enlarge' : '', className: 'h-20 w-20 rounded-full bg-white text-indigo-700 flex items-center justify-center font-extrabold text-3xl shadow-lg overflow-hidden' + (photo ? ' cursor-zoom-in' : '') }, photo ? e('img', { src: photo, alt: customer.name, className: 'h-full w-full object-cover' }) : (customer.name || '?').charAt(0).toUpperCase()),
+              e('label', { title: photo ? 'Change photo' : 'Upload photo', className: 'absolute -bottom-1 -right-1 h-8 w-8 rounded-full bg-yellow-300 text-gray-900 flex items-center justify-center cursor-pointer shadow-md text-base' }, photoBusy ? '…' : '📷', e('input', { type: 'file', accept: 'image/*', className: 'hidden', disabled: photoBusy, onChange: ev => pickPhoto(ev.target.files[0], ev) })),
+              viewPhoto && photo && e('div', { className: 'fixed inset-0 flex items-center justify-center p-4 cursor-zoom-out', style: { zIndex: 80, background: 'rgba(0,0,0,.8)' }, onClick: ev => { ev.stopPropagation(); setViewPhoto(false); } }, e('img', { src: photo, alt: customer.name, className: 'max-h-full max-w-full rounded-xl shadow-2xl' })),
+              editSrc && e(CustomerPhotoEditor, { src: editSrc, busy: photoBusy, onSave: savePhoto, onCancel: () => setEditSrc(null), onRotate: rotatePhoto })),
             e('div', { className: 'min-w-0' },
               e('p', { className: 'text-2xl md:text-3xl font-extrabold leading-tight tracking-tight truncate' }, customer.name),
               e('div', { className: 'flex flex-wrap items-center gap-2 mt-2' },
@@ -1678,6 +1744,8 @@ function CustomerProfileModal({ customer, tasks, onClose, setPrintingReceipt, on
           onEdit && e('button', { onClick: onEdit, title: 'Edit this customer\'s details', className: 'flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold border border-blue-200 text-blue-700 bg-blue-50 hover:bg-blue-100' }, e(Icon, { name: 'Edit2', size: 16 }), 'Edit Details'),
           customer.phone && e('a', { href: 'tel:' + customer.phone, className: 'flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold border border-indigo-200 text-indigo-700 bg-indigo-50 hover:bg-indigo-100' }, e(Icon, { name: 'Phone', size: 16 }), 'Call ' + pmPhone(customer.phone)),
           pmWa(customer.phone) && e('a', { href: pmWa(customer.phone), target: '_blank', rel: 'noopener noreferrer', className: 'flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold border border-green-300 text-green-700 bg-green-50 hover:bg-green-100' }, e(Icon, { name: 'MessageCircle', size: 16 }), 'WhatsApp'),
+          photo && e('button', { onClick: adjustPhoto, className: 'px-3 py-2 rounded-lg text-xs font-bold border border-indigo-200 text-indigo-700 bg-indigo-50 hover:bg-indigo-100' }, '✂ Adjust Photo'),
+          photo && e('button', { onClick: removePhoto, className: 'px-3 py-2 rounded-lg text-xs font-semibold border border-red-200 text-red-600 bg-red-50 hover:bg-red-100' }, 'Remove Photo'),
           totalDue > 0 && e('span', { className: 'ml-auto text-xs font-semibold px-3 py-1.5 rounded-full bg-red-50 text-red-600 border border-red-200' }, 'Pending Due: ₹' + totalDue)
         ),
         e('div', { className: 'grid grid-cols-1 lg:grid-cols-5 gap-5 mt-4 items-start' },
@@ -4135,10 +4203,17 @@ const inqSave = rec => db.ref('csc-app-data/inquiries/' + rec.id).set(JSON.parse
 const inqTomorrow = () => { const d = new Date(); d.setDate(d.getDate() + 1); return d.toISOString().slice(0, 10); };
 const inqPhone = v => { const p = String(v || '').replace(/\D/g, ''); return p.length >= 10 ? p.slice(-10) : ''; };
 
-function InquiryPage({ appData, currentUser, showMessage, services, customers, users, goNewCustomer }) {
+function InquiryPage({ appData, currentUser, showMessage, services, customers, users, goNewCustomer, goAddService }) {
   const admin = currentUser.role === 'admin', all = inqList(appData).sort((a, b) => b.id - a.id);
   const [tab, setTab] = useState('due'), [q, setQ] = useState(''), [mine, setMine] = useState(false), [form, setForm] = useState(null), [view, setView] = useState(null), [note, setNote] = useState(''), [lostWhy, setLostWhy] = useState(INQ_LOST[0]);
+  const [custQ, setCustQ] = useState('');
+  useEffect(() => { if (!form) setCustQ(''); }, [form]);
   const live = view ? (all.find(x => x.id === view.id) || view) : null;
+  // existing customer of an inquiry: the one picked in the form, else (old inquiries) one with the same mobile number
+  const linkedCust = rec => { if (!rec) return null; if (rec.customerId) { const c = customers.find(x => String(x.id) === String(rec.customerId)); if (c) return c; } const ph = inqPhone(rec.phone); return ph ? (customers.find(x => inqPhone(x.phone) === ph) || null) : null; };
+  const custMatches = form && !form.customerId && custQ.trim() ? customers.filter(c => [c.name, c.phone, c.altPhone, c.custCode, c.address].some(v => String(v || '').toLowerCase().includes(custQ.trim().toLowerCase()))).slice(0, 6) : [];
+  const pickCustomer = c => { setForm(f => ({ ...f, customerId: c.id, customerCode: c.custCode || '', name: c.name || f.name, phone: inqPhone(c.phone) || f.phone || '', address: c.address || f.address || '' })); setCustQ(''); };
+  const clearCustomer = () => setForm(f => ({ ...f, customerId: '', customerCode: '' }));
   const svcOf = i => services.find(s => s.id === Number(i.serviceId));
   const isDue = i => inqOpen(i) && i.followUpDate && i.followUpDate <= todayStr, isLate = i => inqOpen(i) && i.followUpDate && i.followUpDate < todayStr;
   const month = todayStr.slice(0, 7), openN = all.filter(inqOpen).length, convMonth = all.filter(i => i.status === 'Converted' && (i.convertedAt || '').slice(0, 7) === month).length;
@@ -4163,7 +4238,14 @@ function InquiryPage({ appData, currentUser, showMessage, services, customers, u
   const reopen = async () => { await update(live, { status: 'Follow-up', lostReason: '', followUpDate: inqTomorrow() }, 'Re-opened'); };
   const del = async rec => { if (!window.confirm('Delete this inquiry permanently?')) return; await db.ref('csc-app-data/inquiries/' + rec.id).remove(); drvAudit(currentUser, 'Inquiry Deleted', rec.name); setView(null); };
   const wa = rec => { const s = svcOf(rec), biz = (appData.businessProfile && appData.businessProfile.name) || '', sg = biz ? '\n— ' + biz : ''; const bn = 'নমস্কার ' + rec.name + ', ' + (rec.serviceName ? rec.serviceName + ' সম্পর্কে: ' : '') + (rec.quote || (s ? 'মূল্য ₹' + s.price : '')) + sg, en = 'Hello ' + rec.name + ', ' + (rec.serviceName ? 'regarding ' + rec.serviceName + ': ' : '') + (rec.quote || (s ? 'Price ₹' + s.price : '')) + sg; return 'https://wa.me/91' + rec.phone + '?text=' + encodeURIComponent(waBoth(bn, en)); };
-  const convert = rec => goNewCustomer({ inquiryId: rec.id, name: rec.name, phone: rec.phone, address: rec.address, serviceId: rec.serviceId });
+  const convert = async rec => {
+    const c = linkedCust(rec);
+    if (c && goAddService) {   // already our customer: do NOT create a duplicate — just add the new service to the existing profile
+      await update(rec, { status: 'Converted', convertedCustomerId: c.id, convertedCode: c.custCode || '', convertedAt: new Date().toISOString() }, 'Existing customer ' + (c.custCode || c.name) + ' — new service started');
+      drvAudit(currentUser, 'Inquiry Converted', rec.name + ' → ' + (c.custCode || 'existing customer')); setView(null); return goAddService(c);
+    }
+    goNewCustomer({ inquiryId: rec.id, name: rec.name, phone: rec.phone, address: rec.address, serviceId: rec.serviceId });
+  };
   const cnt = (arr, kf) => { const m = {}; arr.forEach(x => { const k = kf(x); if (k) m[k] = (m[k] || 0) + 1; }); return Object.entries(m).sort((a, b) => b[1] - a[1]); };
   const bySvc = cnt(all, i => i.serviceName).slice(0, 8), bySrc = cnt(all, i => i.source), byLost = cnt(all.filter(i => i.status === 'Lost'), i => i.lostReason);
   const pill = (id, l) => e('button', { key: id, onClick: () => setTab(id), className: 'aic-pill' + (tab === id ? ' on' : '') }, l);
@@ -4183,12 +4265,12 @@ function InquiryPage({ appData, currentUser, showMessage, services, customers, u
         e('thead', null, e('tr', { className: 'text-left text-xs text-gray-500 border-b' }, ['Date', 'Name', 'Service', 'Source', 'Status', 'Follow-up', 'Assigned', ''].map(h => e('th', { key: h, className: 'py-2 pr-3 font-semibold' }, h)))),
         e('tbody', null, shown.map(i => e('tr', { key: i.id, className: 'border-b border-gray-50 hover:bg-gray-50 cursor-pointer', onClick: () => { setView(i); setNote(''); } },
           e('td', { className: 'py-2.5 pr-3 text-gray-500 whitespace-nowrap' }, (i.createdAt || '').slice(0, 10)),
-          e('td', { className: 'py-2.5 pr-3' }, e('p', { className: 'font-medium text-gray-800' }, i.name), e('p', { className: 'text-xs text-gray-400' }, i.phone || 'no mobile')),
+          e('td', { className: 'py-2.5 pr-3' }, e('p', { className: 'font-medium text-gray-800' }, i.name, linkedCust(i) && e('span', { className: 'ml-1.5 text-[10px] px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 font-semibold' }, 'Customer')), e('p', { className: 'text-xs text-gray-400' }, i.phone || 'no mobile')),
           e('td', { className: 'py-2.5 pr-3 text-gray-600' }, i.serviceName || '—'), e('td', { className: 'py-2.5 pr-3 text-gray-500' }, i.source),
           e('td', { className: 'py-2.5 pr-3' }, e('span', { className: 'text-xs px-2 py-0.5 rounded-full border font-medium ' + INQ_UI[i.status] }, i.status)),
           e('td', { className: 'py-2.5 pr-3 whitespace-nowrap ' + (isLate(i) ? 'text-red-600 font-semibold' : isDue(i) ? 'text-amber-700 font-medium' : 'text-gray-500') }, inqOpen(i) ? (i.followUpDate || '—') + (isLate(i) ? ' ⚠' : '') : '—'),
           e('td', { className: 'py-2.5 pr-3 text-gray-500' }, i.assignedName || '—'),
-          e('td', { className: 'py-2.5', onClick: ev => ev.stopPropagation() }, e('div', { className: 'flex gap-1' }, i.phone && e('a', { href: 'tel:' + i.phone, className: 'text-gray-600 border border-gray-200 hover:bg-gray-50 px-2 py-1 rounded text-xs' }, 'Call'), i.phone && e('a', { href: wa(i), target: '_blank', rel: 'noopener', className: 'text-green-700 border border-green-300 hover:bg-green-50 px-2 py-1 rounded text-xs' }, 'WhatsApp'), inqOpen(i) && e('button', { onClick: () => convert(i), className: 'text-white px-2 py-1 rounded text-xs font-medium', style: { background: '#0f9d8a' } }, 'Convert'))))))))),
+          e('td', { className: 'py-2.5', onClick: ev => ev.stopPropagation() }, e('div', { className: 'flex gap-1' }, i.phone && e('a', { href: 'tel:' + i.phone, className: 'text-gray-600 border border-gray-200 hover:bg-gray-50 px-2 py-1 rounded text-xs' }, 'Call'), i.phone && e('a', { href: wa(i), target: '_blank', rel: 'noopener', className: 'text-green-700 border border-green-300 hover:bg-green-50 px-2 py-1 rounded text-xs' }, 'WhatsApp'), inqOpen(i) && e('button', { onClick: () => convert(i), className: 'text-white px-2 py-1 rounded text-xs font-medium', style: { background: '#0f9d8a' } }, linkedCust(i) ? 'Add Service' : 'Convert'))))))))),
     admin && all.length > 0 && e('div', { className: 'grid grid-cols-1 xl:grid-cols-3 gap-4' },
       e(Card, { title: 'Most Asked Services' }, e(ChartBox, { type: 'bar', height: 220, data: { labels: bySvc.map(x => x[0]), datasets: [{ data: bySvc.map(x => x[1]), backgroundColor: '#1565c0', borderRadius: 6 }] }, options: { plugins: { legend: { display: false } }, scales: { y: { grid: { color: chartGrid() }, ticks: { precision: 0, font: { size: 10 } }, border: { display: false } }, x: xaxis } } })),
       e(Card, { title: 'Where Inquiries Come From' }, e(ChartBox, { type: 'doughnut', height: 220, data: { labels: bySrc.map(x => x[0]), datasets: [{ data: bySrc.map(x => x[1]), backgroundColor: PAL, borderWidth: 2, borderColor: chartEdge() }] }, options: { cutout: '58%', plugins: { legend: { position: 'bottom', labels: { boxWidth: 10, usePointStyle: true, font: { size: 11 } } } } } })),
@@ -4197,6 +4279,12 @@ function InquiryPage({ appData, currentUser, showMessage, services, customers, u
       e('div', { className: 'bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[92vh] overflow-y-auto', onClick: ev => ev.stopPropagation() },
         e('div', { className: 'flex items-center justify-between px-5 py-4 border-b' }, e('h3', { className: 'font-semibold', style: { color: '#0f2240' } }, form.id ? 'Edit Inquiry' : 'New Inquiry'), e('button', { onClick: () => setForm(null), className: 'text-gray-400 text-xl leading-none' }, '×')),
         e('div', { className: 'p-5 grid grid-cols-1 md:grid-cols-2 gap-3' },
+          e('div', { className: 'md:col-span-2' }, lbl('Already our customer? Search and select'),
+            form.customerId ? e('div', { className: 'flex items-center justify-between gap-2 rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-sm' }, e('span', { className: 'text-green-800' }, '✓ Existing customer: ', e('b', null, form.name), form.customerCode ? ' · ' + form.customerCode : ''), e('button', { type: 'button', onClick: clearCustomer, className: 'text-xs text-red-600 underline' }, 'Change'))
+            : e('div', null, e('input', { value: custQ, onChange: ev => setCustQ(ev.target.value), placeholder: 'Type name, mobile or customer code...', className: inp }),
+              custQ.trim() && e('div', { className: 'mt-1 border border-gray-200 rounded-lg bg-white shadow-sm max-h-56 overflow-y-auto' },
+                custMatches.length === 0 ? e('p', { className: 'px-3 py-2 text-xs text-gray-400' }, 'No customer found — fill the details below as a new person.')
+                : custMatches.map(c => e('button', { key: c.id, type: 'button', onClick: () => pickCustomer(c), className: 'w-full text-left px-3 py-2 text-sm hover:bg-gray-50 border-b border-gray-50' }, e('span', { className: 'font-medium text-gray-800' }, c.name), e('span', { className: 'text-xs text-gray-400 ml-2' }, [c.phone, c.custCode, c.address].filter(Boolean).join(' · '))))))),
           e('div', null, lbl('Name *'), e('input', { value: form.name, onChange: ev => set('name', ev.target.value), className: inp })),
           e('div', null, lbl('Mobile'), e('input', { value: form.phone, maxLength: 12, onChange: ev => set('phone', ev.target.value), className: inp }), phoneWarn && e('p', { className: 'text-xs text-amber-700 mt-1' }, '⚠ ' + phoneWarn)),
           e('div', { className: 'md:col-span-2' }, lbl('Address / Village'), e('input', { value: form.address, onChange: ev => set('address', ev.target.value), className: inp })),
@@ -4222,7 +4310,7 @@ function InquiryPage({ appData, currentUser, showMessage, services, customers, u
             e('div', { className: 'flex flex-wrap items-center gap-2 pt-1 border-t border-gray-200' }, e('select', { value: lostWhy, onChange: ev => setLostWhy(ev.target.value), className: 'border rounded-lg px-2 py-1 text-xs outline-none' }, INQ_LOST.map(x => e('option', { key: x }, x))), e('button', { onClick: markLost, className: 'px-3 py-1 rounded-lg border border-red-200 text-red-600 text-xs font-medium hover:bg-red-50' }, 'Mark as Lost'))),
           e('div', { className: 'flex flex-wrap gap-2 pt-1' },
             live.phone && e('a', { href: 'tel:' + live.phone, className: 'px-3 py-1.5 rounded-lg border text-sm' }, 'Call'), live.phone && e('a', { href: wa(live), target: '_blank', rel: 'noopener', className: 'px-3 py-1.5 rounded-lg border border-green-300 text-green-700 text-sm' }, 'WhatsApp'),
-            inqOpen(live) && e('button', { onClick: () => convert(live), className: 'px-4 py-1.5 rounded-lg text-white text-sm font-semibold', style: { background: '#0f9d8a' } }, 'Convert to Customer'),
+            inqOpen(live) && e('button', { onClick: () => convert(live), className: 'px-4 py-1.5 rounded-lg text-white text-sm font-semibold', style: { background: '#0f9d8a' } }, linkedCust(live) ? 'Add Service (existing customer)' : 'Convert to Customer'),
             live.status === 'Lost' && e('button', { onClick: reopen, className: 'px-3 py-1.5 rounded-lg border text-sm' }, 'Re-open'),
             e('button', { onClick: () => { setForm({ ...live, customService: live.customService || '' }); }, className: 'px-3 py-1.5 rounded-lg border text-sm' }, 'Edit'),
             admin && e('button', { onClick: () => del(live), className: 'ml-auto px-3 py-1.5 rounded-lg text-red-500 text-sm hover:bg-red-50' }, 'Delete'))))));
@@ -8907,7 +8995,7 @@ function App() {
         activeTab === 'online'   && e(OnlineTransaction, { onlineTransactions, setOnlineTransactions, appData, currentUser, showMessage, addAuditLog, simpleAccounts: bkArr(appData && appData.simpleAccounts), walletInfo }),
         activeTab === 'backup' && currentUser.role === 'admin' && e(BackupCenter, { appData, persist, currentUser, showMessage }),
         activeTab === 'queue' && e(TokenQueue, { appData, customers, currentUser, showMessage, goNewCustomer, goAddService }),
-        activeTab === 'inquiry' && e(InquiryPage, { appData, currentUser, showMessage, services, customers, users, goNewCustomer }),
+        activeTab === 'inquiry' && e(InquiryPage, { appData, currentUser, showMessage, services, customers, users, goNewCustomer, goAddService }),
         activeTab === 'documents' && e(DocumentsPage, { appData, currentUser, showMessage, customers }),
         activeTab === 'tools' && e(ToolsPage, { showMessage, currentUser }),
         activeTab === 'approvals' && e(ApprovalsPage, { appData, persist, currentUser, showMessage, addAuditLog }),
