@@ -48,6 +48,10 @@
   .sl-btn:active{transform:translateY(0)}
   .sl-foot{display:flex;align-items:center;justify-content:center;gap:6px;font-size:.72rem;color:#7d8fb0}
   .pm-overlay{animation:pmFade .25s ease both;-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px)}
+  .pm-slide-fwd{animation:pmSlideF .32s cubic-bezier(.2,.8,.2,1) both}
+  .pm-slide-back{animation:pmSlideB .32s cubic-bezier(.2,.8,.2,1) both}
+  @keyframes pmSlideF{from{opacity:0;transform:translateX(48px)}to{opacity:1;transform:none}}
+  @keyframes pmSlideB{from{opacity:0;transform:translateX(-48px)}to{opacity:1;transform:none}}
   .pm-card{animation:pmPop .42s cubic-bezier(.2,.9,.25,1.08) both;transform-origin:center 40%}
   .pm-card .pm-col>*{animation:pmUp .5s cubic-bezier(.2,.8,.2,1) both}
   .pm-card .pm-col>*:nth-child(1){animation-delay:.12s}.pm-card .pm-col>*:nth-child(2){animation-delay:.2s}.pm-card .pm-col>*:nth-child(3){animation-delay:.28s}.pm-card .pm-col>*:nth-child(4){animation-delay:.36s}
@@ -1643,24 +1647,92 @@ function CustomerPhotoEditor({ src, busy, onSave, onCancel, onRotate }) {
         e('button', { onClick: onCancel, className: 'px-4 py-2 rounded-lg border text-sm' }, 'Cancel'),
         e('button', { onClick: save, disabled: busy || !img, className: 'px-5 py-2 rounded-lg text-white text-sm font-semibold disabled:opacity-60', style: { background: '#6d28d9' } }, busy ? 'Saving…' : 'Save Photo'))));
 }
+// ── Profile SLIDES: the customer and every family member each get their own photo, details and documents. Swipe / arrows / ← → keys move between them. ──
+const pmPhotoKey = (cid, mid) => (mid === undefined || mid === null || mid === 'main') ? String(cid) : cid + '_m' + mid;
+const pmDocCount = (appData, customer, m) => bkArr(appData && appData.documents).filter(d => d.scope === 'customer' && d.customerId === customer.id && (m ? String(d.memberId) === String(m.id) : !d.memberId)).length;
+function PmSlideStrip({ customer, members, slide, go, photo, mPhotos, appData }) {
+  const arrow = 'h-9 w-9 shrink-0 rounded-full border bg-white text-xl leading-none text-indigo-700 hover:bg-indigo-50 disabled:opacity-30 disabled:cursor-default';
+  const chip = (i, name, sub, ph) => e('button', { key: i, onClick: () => go(i), className: 'shrink-0 flex items-center gap-2 pl-1.5 pr-3 py-1.5 rounded-full border text-left transition ' + (slide === i ? 'bg-indigo-600 text-white border-indigo-600 shadow' : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50') },
+    e('span', { className: 'h-8 w-8 rounded-full overflow-hidden flex items-center justify-center text-sm font-extrabold shrink-0 ' + (slide === i ? 'bg-white text-indigo-700' : 'bg-indigo-100 text-indigo-700') }, ph ? e('img', { src: ph, alt: '', className: 'h-full w-full object-cover' }) : (name || '?').charAt(0).toUpperCase()),
+    e('span', { className: 'min-w-0' }, e('span', { className: 'block text-sm font-bold truncate', style: { maxWidth: 130 } }, name), e('span', { className: 'block text-[10px] opacity-75' }, sub)));
+  return e('div', { className: 'px-3 py-2 bg-gray-50 border-b flex items-center gap-2' },
+    e('button', { onClick: () => go(slide - 1), disabled: slide === 0, className: arrow, title: 'Previous' }, '‹'),
+    e('div', { className: 'flex-1 flex gap-2 overflow-x-auto py-0.5' }, chip(0, customer.name, 'Customer · ' + pmDocCount(appData, customer, null) + ' docs', photo), ...members.map((m, i) => chip(i + 1, m.name, (m.relation || 'Member') + ' · ' + pmDocCount(appData, customer, m) + ' docs', mPhotos[m.id]))),
+    e('button', { onClick: () => go(slide + 1), disabled: slide === members.length, className: arrow, title: 'Next' }, '›'),
+    e('span', { className: 'hidden lg:inline text-[11px] text-gray-400 ml-1 whitespace-nowrap' }, 'Swipe or use ← → keys'));
+}
+function PmMemberHead({ customer, member, photo, onPick, onBack, onClose, idx, total }) {
+  const [big, setBig] = useState(false), ph = member.phone ? pmPhone(member.phone) : '';
+  return e('div', { className: 'px-5 py-4 border-b text-white', style: { background: 'linear-gradient(135deg,#0f766e 0%,#0891b2 100%)' } },
+    e('div', { className: 'flex items-start justify-between gap-3' },
+      e('div', { className: 'flex items-center gap-4 min-w-0' },
+        e('div', { className: 'relative shrink-0' },
+          e('div', { onClick: () => photo && setBig(true), title: photo ? 'Click to enlarge' : '', className: 'h-20 w-20 rounded-full bg-white text-teal-700 flex items-center justify-center font-extrabold text-3xl shadow-lg overflow-hidden ' + (photo ? 'cursor-zoom-in' : '') }, photo ? e('img', { src: photo, alt: member.name, className: 'h-full w-full object-cover' }) : (member.name || '?').charAt(0).toUpperCase()),
+          e('label', { title: photo ? 'Change photo' : 'Upload photo', className: 'absolute -bottom-1 -right-1 h-8 w-8 rounded-full bg-yellow-300 text-gray-900 flex items-center justify-center cursor-pointer shadow-md text-base' }, '📷', e('input', { type: 'file', accept: 'image/*', className: 'hidden', onChange: ev => onPick(ev.target.files[0], ev) })),
+          big && photo && e('div', { className: 'fixed inset-0 flex items-center justify-center p-4 cursor-zoom-out', style: { zIndex: 80, background: 'rgba(0,0,0,.8)' }, onClick: ev => { ev.stopPropagation(); setBig(false); } }, e('img', { src: photo, alt: member.name, style: { maxWidth: '90vw', maxHeight: '88vh', borderRadius: 16 } }))),
+        e('div', { className: 'min-w-0' },
+          e('p', { className: 'text-xs font-semibold text-white/80' }, 'FAMILY MEMBER ' + idx + ' OF ' + total + ' · ' + customer.name + (customer.custCode ? ' (' + customer.custCode + ')' : '')),
+          e('p', { className: 'text-2xl md:text-3xl font-extrabold leading-tight tracking-tight truncate' }, member.name),
+          e('div', { className: 'flex flex-wrap items-center gap-2 mt-2' },
+            e('span', { className: 'text-sm font-bold bg-white/25 px-3 py-0.5 rounded-full' }, member.relation || 'Member'),
+            ph && e('span', { className: 'inline-flex items-center gap-1.5 bg-yellow-300 text-gray-900 font-extrabold text-lg px-3 py-0.5 rounded-lg shadow tracking-wider' }, '📞 ' + ph)))),
+      e('button', { onClick: onClose, className: 'text-white text-3xl leading-none px-2' }, '×')),
+    e('button', { onClick: onBack, className: 'mt-3 text-xs bg-white/15 hover:bg-white/25 rounded-full px-3 py-1' }, '‹ Back to ' + customer.name));
+}
+function PmMemberBody({ customer, member, photo, cls, onAdjust, onRemove, onEdit, appData, currentUser, showMessage }) {
+  const d = pmDoc(member.docType, '', member.docNumber), age = member.dob ? pmAge(member.dob) : '';
+  const btn = 'flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold border ';
+  return e('div', { key: 'm' + member.id, className: 'p-5 overflow-y-auto flex-1 min-h-0 ' + cls },
+    e('div', { className: 'flex flex-wrap items-center gap-2' },
+      member.phone && e('a', { href: 'tel:' + member.phone, className: btn + 'border-indigo-200 text-indigo-700 bg-indigo-50 hover:bg-indigo-100' }, '📞 Call'),
+      pmWa(member.phone) && e('a', { href: pmWa(member.phone), target: '_blank', rel: 'noopener noreferrer', className: btn + 'border-green-300 text-green-700 bg-green-50 hover:bg-green-100' }, 'WhatsApp'),
+      onEdit && e('button', { onClick: onEdit, title: 'Change this member\'s details', className: btn + 'border-blue-200 text-blue-700 bg-blue-50 hover:bg-blue-100' }, '✏ Edit details'),
+      photo && e('button', { onClick: onAdjust, className: 'px-3 py-2 rounded-lg text-xs font-bold border border-indigo-200 text-indigo-700 bg-indigo-50 hover:bg-indigo-100' }, '✂ Adjust Photo'),
+      photo && e('button', { onClick: onRemove, className: 'px-3 py-2 rounded-lg text-xs font-semibold border border-red-200 text-red-600 bg-red-50 hover:bg-red-100' }, 'Remove Photo')),
+    e('div', { className: 'grid grid-cols-1 lg:grid-cols-5 gap-5 mt-4 items-start' },
+      e('div', { className: 'lg:col-span-2 space-y-3' },
+        e('div', { className: 'rounded-xl border border-teal-100 bg-teal-50/60 p-3' }, e('p', { className: 'text-xs font-bold text-teal-700 mb-2' }, '📞 CONTACT'),
+          pmField('Mobile', member.phone ? pmPhone(member.phone) : '', true), e('div', { className: 'mt-3' }, pmField('Address (family)', customer.address))),
+        e('div', { className: 'rounded-xl border border-gray-200 bg-white p-3' }, e('p', { className: 'text-xs font-bold text-gray-600 mb-2' }, '🧑 PERSONAL'),
+          e('div', { className: 'grid grid-cols-2 gap-3' }, pmField('Relation', member.relation), pmField('Gender', member.gender), pmField('Date of birth', member.dob ? member.dob + (age ? ' · ' + age : '') : ''), pmField('Work / Occupation', member.work))),
+        e('div', { className: 'rounded-xl border border-gray-200 bg-white p-3' }, e('p', { className: 'text-xs font-bold text-gray-600 mb-2' }, '🪪 ID DOCUMENT'),
+          d ? e('div', { className: 'rounded-lg bg-gray-50 border border-gray-100 px-3 py-2' }, e('p', { className: 'text-[11px] uppercase text-gray-400 font-semibold' }, d.t), e('p', { className: 'text-lg font-extrabold text-gray-900 tracking-wide break-all' }, d.n || '—')) : e('p', { className: 'text-sm text-gray-400' }, '—')),
+        member.notes && e('div', { className: 'rounded-xl border border-amber-200 bg-amber-50 p-3' }, e('p', { className: 'text-xs font-bold text-amber-700 mb-1' }, '📝 NOTES'), e('p', { className: 'text-sm font-medium text-gray-800 whitespace-pre-wrap' }, member.notes))),
+      e('div', { className: 'lg:col-span-3' }, e('p', { className: 'text-sm font-semibold text-gray-700 mb-2' }, '📁 Documents of ' + member.name), e(DocsPanel, { appData, currentUser, showMessage, scope: 'customer', customer, forMember: member }))));
+}
+
 function CustomerProfileModal({ customer, tasks, onClose, setPrintingReceipt, onAddService, onEdit, appData, persist, showMessage, currentUser }) {
   const mine = tasksOfCustomer(customer, tasks);
   const [photo, setPhoto] = useState(''), [photoBusy, setPhotoBusy] = useState(false), [viewPhoto, setViewPhoto] = useState(false);
   useEffect(() => { let live = true; setPhoto(''); db.ref('csc-customer-photos/' + customer.id).once('value').then(sn => { if (live) setPhoto(sn.val() || ''); }).catch(() => {}); return () => { live = false; }; }, [customer.id]);
-  const [editSrc, setEditSrc] = useState(null);
-  const pickPhoto = async (file, ev) => {   // choose a picture → opens the adjuster (nothing is saved until "Save Photo")
+  const members = familyOf(customer).filter(m => m.name);
+  const [slide, setSlide] = useState(0), [dir, setDir] = useState('none'), [mPhotos, setMPhotos] = useState({}), touch = React.useRef(null);
+  const [editSrc, setEditSrc] = useState(null), [editFor, setEditFor] = useState('main');
+  const W = w => (typeof w === 'string' || typeof w === 'number') ? w : 'main';   // onClick handlers pass an event: ignore it
+  const keyOf = w => pmPhotoKey(customer.id, W(w)), photoOf = w => W(w) === 'main' ? photo : (mPhotos[w] || ''), setPhotoOf = (w, v) => W(w) === 'main' ? setPhoto(v) : setMPhotos(p => ({ ...p, [w]: v }));
+  useEffect(() => {   // every family member's photo
+    let live = true; setMPhotos({});
+    Promise.all(members.map(m => db.ref('csc-customer-photos/' + pmPhotoKey(customer.id, m.id)).once('value').then(sn => [m.id, sn.val() || '']).catch(() => [m.id, '']))).then(r => { if (live) setMPhotos(Object.fromEntries(r)); });
+    return () => { live = false; };
+  }, [customer.id, members.map(m => m.id).join(',')]);
+  const go = n => { const t = Math.max(0, Math.min(members.length, n)); if (t === slide) return; setDir(t > slide ? 'fwd' : 'back'); setSlide(t); };
+  useEffect(() => {
+    const h = ev => { if (editSrc) return; const t = ev.target; if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return; if (ev.key === 'ArrowRight') go(slide + 1); else if (ev.key === 'ArrowLeft') go(slide - 1); };
+    window.addEventListener('keydown', h); return () => window.removeEventListener('keydown', h);
+  }, [slide, members.length, editSrc]);
+  const pickPhoto = async (file, ev, who) => {   // choose a picture → opens the adjuster (nothing is saved until "Save Photo")
     if (ev) ev.target.value = ''; if (!file) return;
-    try { setEditSrc(await cpShrink(file, 900)); } catch (err) { showMessage(err.message || 'Could not open the photo.', 'error'); }
+    try { const src = await cpShrink(file, 900); setEditFor(W(who)); setEditSrc(src); } catch (err) { showMessage(err.message || 'Could not open the photo.', 'error'); }
   };
-  const adjustPhoto = async () => { let src = ''; try { src = (await db.ref('csc-customer-photo-src/' + customer.id).once('value')).val() || ''; } catch (err) {} setEditSrc(src || photo); };
+  const adjustPhoto = async who => { who = W(who); let src = ''; try { src = (await db.ref('csc-customer-photo-src/' + keyOf(who)).once('value')).val() || ''; } catch (err) {} setEditFor(who); setEditSrc(src || photoOf(who)); };
   const rotatePhoto = async () => { try { setEditSrc(await cpRotate(editSrc)); } catch (err) { showMessage(err.message, 'error'); } };
   const savePhoto = async cropped => {
     setPhotoBusy(true);
-    try { await db.ref('csc-customer-photos/' + customer.id).set(cropped); await db.ref('csc-customer-photo-src/' + customer.id).set(editSrc); setPhoto(cropped); setEditSrc(null); showMessage('Customer photo saved.'); }
+    try { await db.ref('csc-customer-photos/' + keyOf(editFor)).set(cropped); await db.ref('csc-customer-photo-src/' + keyOf(editFor)).set(editSrc); setPhotoOf(editFor, cropped); setEditSrc(null); showMessage((editFor === 'main' ? 'Customer' : 'Family member') + ' photo saved.'); }
     catch (err) { showMessage(err.message || 'Could not save the photo.', 'error'); }
     setPhotoBusy(false);
   };
-  const removePhoto = async () => { if (!window.confirm('Remove this customer\'s photo?')) return; try { await db.ref('csc-customer-photos/' + customer.id).remove(); await db.ref('csc-customer-photo-src/' + customer.id).remove(); setPhoto(''); showMessage('Photo removed.'); } catch (err) { showMessage('Could not remove the photo.', 'error'); } };
+  const removePhoto = async who => { who = W(who); if (!window.confirm('Remove this photo?')) return; try { await db.ref('csc-customer-photos/' + keyOf(who)).remove(); await db.ref('csc-customer-photo-src/' + keyOf(who)).remove(); setPhotoOf(who, ''); showMessage('Photo removed.'); } catch (err) { showMessage(err.message || 'Could not remove the photo.', 'error'); } };
   // ── Clear pending dues right from the profile ──
   const [payMode, setPayMode] = useState('Cash');
   const [payUtr, setPayUtr] = useState('');
@@ -1712,12 +1784,16 @@ function CustomerProfileModal({ customer, tasks, onClose, setPrintingReceipt, on
   const payFull = t => applyPays([{ id: t.id, amt: dueOfTask(t) }], t.service);
   const payPart = t => { const v = Number(partial[t.id]) || 0; if (v <= 0) return showMessage('Enter amount to pay.', 'error'); applyPays([{ id: t.id, amt: v }], t.service); };
   const payAll = () => applyPays(dueTasks.map(t => ({ id: t.id, amt: dueOfTask(t) })), 'all dues cleared');
+  const mem = slide > 0 ? members[slide - 1] : null;
   const visits = groupTasks(mine); // one row per visit (groupId), newest first
   const totalAmount = mine.reduce((s, t) => s + (t.price || 0), 0);
   const totalPaid = mine.reduce((s, t) => s + (t.paidAmount || 0), 0);
   const totalDue = Math.max(0, totalAmount - totalPaid);
   return e('div', { className: 'pm-overlay fixed inset-0 bg-black bg-opacity-60 flex items-center justify-center z-50 p-2 md:p-4', onClick: ev => { if (ev.target === ev.currentTarget) onClose(); } },
-    e('div', { className: 'pm-card bg-white rounded-2xl shadow-2xl w-full flex flex-col', style: { width: 'min(98vw, 1700px)', height: 'min(94vh, 1100px)' } },
+    e('div', { className: 'pm-card bg-white rounded-2xl shadow-2xl w-full flex flex-col', style: { width: 'min(98vw, 1700px)', height: 'min(94vh, 1100px)' },
+      onTouchStart: ev => { const t = ev.touches[0]; touch.current = { x: t.clientX, y: t.clientY }; },
+      onTouchEnd: ev => { const t0 = touch.current, t = ev.changedTouches[0]; touch.current = null; if (!t0 || editSrc) return; const dx = t.clientX - t0.x, dy = t.clientY - t0.y; if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.6) go(dx < 0 ? slide + 1 : slide - 1); } },
+      mem ? e(PmMemberHead, { customer, member: mem, photo: mPhotos[mem.id] || '', onPick: (f, ev) => pickPhoto(f, ev, mem.id), onBack: () => go(0), onClose, idx: slide, total: members.length }) :
       e('div', { className: 'px-5 py-4 border-b text-white rounded-t-2xl', style: { background: 'linear-gradient(135deg,#312e81 0%,#6d28d9 100%)' } },
         e('div', { className: 'flex items-start justify-between gap-3' },
           e('div', { className: 'flex items-center gap-4 min-w-0' },
@@ -1738,7 +1814,9 @@ function CustomerProfileModal({ customer, tasks, onClose, setPrintingReceipt, on
           e('span', { className: 'bg-white/15 rounded-full px-3 py-1' }, 'Last visit: ', e('b', null, customer.lastVisit || '—')),
           familyOf(customer).length > 0 && e('span', { className: 'bg-white/15 rounded-full px-3 py-1' }, 'Family: ', e('b', null, familyOf(customer).length)),
           totalDue > 0 ? e('span', { className: 'bg-red-500 rounded-full px-3 py-1 font-semibold' }, 'Due ₹' + totalDue) : e('span', { className: 'bg-green-500/80 rounded-full px-3 py-1 font-semibold' }, '✓ No dues'))),
-      e('div', { className: 'p-5 overflow-y-auto flex-1 min-h-0' },
+      members.length > 0 && e(PmSlideStrip, { customer, members, slide, go, photo, mPhotos, appData }),
+      mem ? e(PmMemberBody, { customer, member: mem, photo: mPhotos[mem.id] || '', cls: dir === 'fwd' ? 'pm-slide-fwd' : 'pm-slide-back', onAdjust: () => adjustPhoto(mem.id), onRemove: () => removePhoto(mem.id), onEdit, appData, currentUser, showMessage }) :
+      e('div', { key: 'main', className: 'p-5 overflow-y-auto flex-1 min-h-0 ' + (dir === 'fwd' ? 'pm-slide-fwd' : dir === 'back' ? 'pm-slide-back' : '') },
         e('div', { className: 'flex flex-wrap items-center gap-2' },
           onAddService && e('button', { onClick: onAddService, className: 'flex items-center gap-2 text-white px-4 py-2 rounded-lg text-sm font-semibold shadow-sm', style: { background: '#10b45f' } }, e(Icon, { name: 'Plus', size: 16 }), 'Add New Service'),
           onEdit && e('button', { onClick: onEdit, title: 'Edit this customer\'s details', className: 'flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold border border-blue-200 text-blue-700 bg-blue-50 hover:bg-blue-100' }, e(Icon, { name: 'Edit2', size: 16 }), 'Edit Details'),
@@ -1764,8 +1842,8 @@ function CustomerProfileModal({ customer, tasks, onClose, setPrintingReceipt, on
           customer.notes && e('div', { className: 'rounded-xl border border-amber-200 bg-amber-50 p-3' }, e('p', { className: 'text-xs font-bold text-amber-700 mb-1' }, '📝 NOTES'), e('p', { className: 'text-sm font-medium text-gray-800 whitespace-pre-wrap' }, customer.notes))),
         familyOf(customer).length > 0 && e('div', null,
           e('p', { className: 'text-sm font-semibold text-gray-700 mb-2' }, 'Family Members (' + familyOf(customer).length + ')'),
-          e('div', { className: 'grid grid-cols-1 md:grid-cols-2 gap-2' }, familyOf(customer).map(m => e('div', { key: m.id, className: 'border border-blue-100 bg-blue-50/40 rounded-xl p-3 text-sm' },
-            e('div', { className: 'flex items-center justify-between' }, e('p', { className: 'font-semibold text-gray-800' }, m.name), e('span', { className: 'text-xs px-2 py-0.5 rounded-full bg-white border border-blue-200 text-blue-700' }, m.relation)),
+          e('div', { className: 'grid grid-cols-1 md:grid-cols-2 gap-2' }, members.map((m, mi) => e('div', { key: m.id, onClick: () => go(mi + 1), title: 'Open ' + m.name + '\'s profile', className: 'border border-blue-100 bg-blue-50/40 rounded-xl p-3 text-sm cursor-pointer hover:bg-blue-50 transition' },
+            e('div', { className: 'flex items-center justify-between' }, e('p', { className: 'font-semibold text-gray-800 flex items-center gap-2' }, e('span', { className: 'h-9 w-9 rounded-full overflow-hidden bg-blue-100 text-blue-700 flex items-center justify-center text-sm font-extrabold shrink-0' }, mPhotos[m.id] ? e('img', { src: mPhotos[m.id], alt: '', className: 'h-full w-full object-cover' }) : (m.name || '?').charAt(0).toUpperCase()), m.name), e('span', { className: 'text-xs px-2 py-0.5 rounded-full bg-white border border-blue-200 text-blue-700' }, m.relation)),
             e('div', { className: 'mt-1.5 space-y-0.5 text-xs text-gray-600' },
               m.work && e('p', null, '💼 ', e('b', null, m.work)),
               m.phone && e('p', null, '📞 ', m.phone),
@@ -1775,7 +1853,7 @@ function CustomerProfileModal({ customer, tasks, onClose, setPrintingReceipt, on
             (() => { const ms = mine.filter(t => t.forMemberId && String(t.forMemberId) === String(m.id)); return ms.length > 0 && e('div', { className: 'mt-2 pt-2 border-t border-blue-100 space-y-1' },
               e('p', { className: 'text-xs font-semibold text-blue-700' }, 'Services (' + ms.length + ')'),
               ms.map(t => { const du = Math.max(0, (Number(t.price) || 0) - (Number(t.paidAmount) || 0)); return e('div', { key: t.id, className: 'flex justify-between text-xs text-gray-600' }, e('span', null, (t.service || '') + (Number(t.qty) > 1 ? ' × ' + t.qty : '') + ' · ' + (t.date || '')), e('span', { className: du > 0 ? 'text-red-500 font-medium' : 'text-green-600' }, du > 0 ? 'Due ₹' + du : 'Paid')); })); })())))),
-          e('div', null, e('p', { className: 'text-sm font-semibold text-gray-700 mb-2' }, 'Documents'), e(DocsPanel, { appData, currentUser, showMessage, scope: 'customer', customer })),
+          e('div', null, e('p', { className: 'text-sm font-semibold text-gray-700 mb-2' }, 'Documents'), e(DocsPanel, { appData, currentUser, showMessage, scope: 'customer', customer, forMember: 'self' })),
           ),
           e('div', { className: 'pm-col lg:col-span-3 space-y-4' },
         e('div', { className: 'grid grid-cols-3 gap-3 text-center' },
@@ -1830,6 +1908,7 @@ function CustomerProfileModal({ customer, tasks, onClose, setPrintingReceipt, on
           )
         )
       ),
+      slide > 0 && editSrc && e(CustomerPhotoEditor, { src: editSrc, busy: photoBusy, onSave: savePhoto, onCancel: () => setEditSrc(null), onRotate: rotatePhoto }),
       e('div', { className: 'px-5 py-3 border-t bg-gray-50 rounded-b-2xl flex justify-end gap-2' },
         onAddService && e('button', { onClick: onAddService, className: 'text-white px-4 py-2 rounded-lg text-sm font-semibold', style: { background: '#10b45f' } }, '+ Add New Service'),
         e('button', { onClick: onClose, className: 'text-gray-600 bg-white border px-4 py-2 rounded-lg text-sm' }, 'Close')
@@ -3454,7 +3533,7 @@ const drvPath = (scope, o) => scope === 'customer'
 const drvSize = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
 
 // Reusable document list + uploader. scope 'customer' (pass customer) or 'banking'.
-function DocsPanel({ appData, currentUser, showMessage, scope, customer, categories }) {
+function DocsPanel({ appData, currentUser, showMessage, scope, customer, categories, forMember }) {   // forMember: 'self' = only the customer's own, a member = only theirs, undefined = everything
   const admin = currentUser.role === 'admin', folders = scope === 'banking' ? bkArr(appData && appData.docFolders) : [];
   const cats = categories || (scope === 'customer' ? DRV_CUSTOMER_CATS : [...DRV_BANK_CATS, ...folders.map(f => f.name)]);
   const [nf, setNf] = useState(false), [nfName, setNfName] = useState(''), [nfMonth, setNfMonth] = useState(false);
@@ -3462,12 +3541,12 @@ function DocsPanel({ appData, currentUser, showMessage, scope, customer, categor
   const [cat, setCat] = useState(cats[0]), [memberId, setMemberId] = useState('self'), [note, setNote] = useState(''), [date, setDate] = useState(todayStr);
   const [busy, setBusy] = useState(''), [view, setView] = useState(null), [q, setQ] = useState(''), [fcat, setFcat] = useState('');
   const family = scope === 'customer' && customer ? familyOf(customer).filter(m => m.name) : [];
-  const all = bkArr(appData && appData.documents).filter(d => d.scope === scope && (scope !== 'customer' || !customer || d.customerId === customer.id)).sort((a, b) => b.id - a.id);
+  const all = bkArr(appData && appData.documents).filter(d => d.scope === scope && (scope !== 'customer' || !customer || d.customerId === customer.id) && (forMember === undefined || (forMember === 'self' ? !d.memberId : String(d.memberId) === String(forMember.id)))).sort((a, b) => b.id - a.id);
   const docs = all.filter(d => (!fcat || d.category === fcat) && (!q.trim() || [d.name, d.category, d.memberName, d.customerName, d.note].some(v => String(v || '').toLowerCase().includes(q.trim().toLowerCase()))));
   const ready = drvReady();
   const pick = async ev => {
     const files = Array.from(ev.target.files || []); ev.target.value = ''; if (!files.length) return;
-    const member = memberId !== 'self' ? family.find(m => String(m.id) === String(memberId)) : null;
+    const member = (forMember && forMember !== 'self') ? forMember : (forMember === undefined && memberId !== 'self' ? family.find(m => String(m.id) === String(memberId)) : null);
     for (const f of files) {
       setBusy('Uploading ' + f.name + '...');
       try { const pth = drvPath(scope, { customer, member, category: cat, date, byMonth: byMonthOf(cat) }); const up = await drvUpload(f, pth, note); await drvSaveRecord(currentUser, { ...up, scope, category: cat, path: pth, date, note, customer, member }); showMessage('Uploaded to "' + cat + '": ' + f.name); }
@@ -3508,7 +3587,7 @@ function DocsPanel({ appData, currentUser, showMessage, scope, customer, categor
     !ready && e('div', { className: 'rounded-lg border border-amber-200 bg-amber-50 text-amber-800 text-xs p-2' }, 'Google Drive is not connected yet. ' + (admin ? 'Open Documents → Drive Settings to connect it.' : 'Ask the Admin to connect it.')),
     e('div', { className: 'flex flex-wrap items-end gap-2 p-3 rounded-xl border border-blue-100 bg-blue-50/40' },
       e('div', null, e('p', { className: 'text-xs text-gray-500 mb-0.5' }, scope === 'banking' ? 'Save in folder' : 'Type'), e('select', { value: cat, onChange: ev => { setCat(ev.target.value); if (scope === 'banking') setFcat(ev.target.value); }, className: inp + (scope === 'banking' ? ' font-semibold' : '') }, cats.map(c => e('option', { key: c }, c)))),
-      scope === 'customer' && family.length > 0 && e('div', null, e('p', { className: 'text-xs text-gray-500 mb-0.5' }, 'For'), e('select', { value: memberId, onChange: ev => setMemberId(ev.target.value), className: inp }, e('option', { value: 'self' }, 'Self'), family.map(m => e('option', { key: m.id, value: m.id }, m.name + ' (' + m.relation + ')')))),
+      scope === 'customer' && family.length > 0 && forMember === undefined && e('div', null, e('p', { className: 'text-xs text-gray-500 mb-0.5' }, 'For'), e('select', { value: memberId, onChange: ev => setMemberId(ev.target.value), className: inp }, e('option', { value: 'self' }, 'Self'), family.map(m => e('option', { key: m.id, value: m.id }, m.name + ' (' + m.relation + ')')))),
       scope === 'banking' && e('div', null, e('p', { className: 'text-xs text-gray-500 mb-0.5' }, 'Date'), e('input', { type: 'date', value: date, onChange: ev => setDate(ev.target.value), className: inp })),
       e('div', { className: 'flex-1 min-w-[140px]' }, e('p', { className: 'text-xs text-gray-500 mb-0.5' }, 'Note (optional)'), e('input', { value: note, onChange: ev => setNote(ev.target.value), className: inp + ' w-full' })),
       e('label', { className: 'text-white px-3 py-1.5 rounded-lg text-sm font-semibold cursor-pointer ' + (ready && !busy ? '' : 'opacity-50 pointer-events-none'), style: { background: '#0f9d8a' } }, '⬆ Upload', e('input', { type: 'file', multiple: true, accept: 'image/*,application/pdf,.xlsx,.xls,.doc,.docx', onChange: pick, className: 'hidden' })),
